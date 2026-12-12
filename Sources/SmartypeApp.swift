@@ -46,7 +46,6 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
     private var preparingToQuit = false
     private var restartRequested = false
     private let observeOnly = CommandLine.arguments.contains("--observe-only")
-    private var enabled = true
     private var menuOpen = false
     private var lastFrameHadContact = false
     private var latestIssue: String?
@@ -54,8 +53,6 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
     private var actionCount = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        enabled = defaults.object(forKey: "gesturesEnabled") == nil || defaults.bool(forKey: "gesturesEnabled")
-        if !enabled { precisionStartup.disable() }
         menu.delegate = self
         menu.autoenablesItems = false
         statusItem.menu = menu
@@ -194,7 +191,6 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 
     private var statusText: String {
-        if !enabled { return "手势已停用" }
         if !inputAccess { return "需要输入监控授权" }
         if !accessibilityAccess { return "需要辅助功能授权" }
         switch reader.status {
@@ -214,7 +210,7 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 
     private func refreshIcon() {
-        let ready = enabled && reader.status == .connected && accessibilityAccess
+        let ready = reader.status == .connected && accessibilityAccess
         let symbol = ready ? "keyboard" : "keyboard.badge.ellipsis"
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "PICO Smartype+")
         image?.isTemplate = true
@@ -233,15 +229,15 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
             }
             return
         }
-        guard !observeOnly, enabled, !sleeping else { return }
+        guard !observeOnly, !sleeping else { return }
         let time = ProcessInfo.processInfo.systemUptime
         if reader.isFullMode {
             for command in trackpad.handle(frame, at: time) {
                 switch command {
                 case .swipe(let count, let direction):
-                    if enabled && !menuOpen { perform(.swipe(count, direction)) }
+                    if !menuOpen { perform(.swipe(count, direction)) }
                 case .pinch(let direction):
-                    if enabled && !menuOpen { perform(.pinch(direction)) }
+                    if !menuOpen { perform(.pinch(direction)) }
                 default:
                     output.apply(command)
                 }
@@ -372,7 +368,7 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
 
     private func synchronizeReaderWithPermissions() {
         guard !preparingToQuit else { return }
-        guard permissionsReady, enabled, !sleeping else {
+        guard permissionsReady, !sleeping else {
             precisionStartup.resetAttempt()
             spaceChanged()
             _ = trackpad.cancel()
@@ -405,8 +401,6 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
 
         menu.addItem(.separator())
-        let toggle = addItem("启用多指系统手势", to: menu, action: #selector(toggleEnabled))
-        toggle.state = enabled ? .on : .off
         let settings = submenu("手势设置", in: menu)
         let three = submenu("三指滑动", in: settings)
         let four = submenu("四指滑动", in: settings)
@@ -428,7 +422,6 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
 
         menu.addItem(.separator())
         addItem("输入诊断…", to: menu, action: #selector(showDiagnostics))
-        addItem("隐藏菜单栏图标", to: menu, action: #selector(hideMenuBarIcon))
         addItem("重启 PICO Smartype+", to: menu, action: #selector(restart))
         addItem("退出 PICO Smartype+", to: menu, action: #selector(quit), shortcut: "q")
     }
@@ -476,19 +469,6 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
         item.isEnabled = action != nil
         menu.addItem(item)
         return item
-    }
-
-    @objc private func toggleEnabled() {
-        enabled.toggle()
-        defaults.set(enabled, forKey: "gesturesEnabled")
-        if enabled {
-            precisionStartup.enable()
-        } else {
-            precisionStartup.disable()
-        }
-        synchronizeReaderWithPermissions()
-        resetPassive(wait: lastFrameHadContact)
-        refreshIcon()
     }
 
     @objc private func changeBinding(_ item: BindingItem) {
@@ -577,17 +557,8 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
         configureSettings()
     }
 
-    @objc private func hideMenuBarIcon() {
-        statusItem.isVisible = false
-    }
-
     @objc private func quit() {
         NSApp.terminate(nil)
-    }
-
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        statusItem.isVisible = true
-        return false
     }
 
     @objc private func requestAccessibility() {

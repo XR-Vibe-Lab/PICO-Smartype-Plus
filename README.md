@@ -51,7 +51,7 @@ xcode-select --install
 构建结果位于：
 
 ```text
-dist/PICO-Smartype-Plus-0.2.16-macOS.zip
+dist/PICO-Smartype-Plus-0.2.17-macOS.zip
 dist/SHA256SUMS.txt
 ```
 
