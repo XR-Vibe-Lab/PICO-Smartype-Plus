@@ -1,0 +1,27 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run deterministic checks
+        run: ./Scripts/test.sh
+      - name: Build release archive
+        run: ./Scripts/build.sh
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: PICO-Smartype-Plus
+          path: |
+            dist/PICO-Smartype-Plus-*-macOS.zip
+            dist/SHA256SUMS.txt
