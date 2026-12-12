@@ -51,6 +51,22 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
     private var latestIssue: String?
     private var frames = Array(repeating: 0, count: 5)
     private var actionCount = 0
+    private var checkingForUpdates = false
+
+    private let repositoryURL = URL(string: "https://github.com/XR-Vibe-Lab/PICO-Smartype-Plus")!
+    private let releasesURL = URL(string: "https://github.com/XR-Vibe-Lab/PICO-Smartype-Plus/releases")!
+    private let latestReleaseAPIURL = URL(
+        string: "https://api.github.com/repos/XR-Vibe-Lab/PICO-Smartype-Plus/releases/latest"
+    )!
+
+    private var shortVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "未知"
+    }
+
+    private var versionDescription: String {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "未知"
+        return "\(shortVersion)（构建 \(build)）"
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         menu.delegate = self
@@ -422,6 +438,9 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
 
         menu.addItem(.separator())
         addItem("输入诊断…", to: menu, action: #selector(showDiagnostics))
+        addItem("版本 \(versionDescription)", to: menu)
+        addItem("检查更新…", to: menu, action: #selector(checkForUpdates))
+        addItem("关于 PICO Smartype+…", to: menu, action: #selector(showAbout))
         addItem("重启 PICO Smartype+", to: menu, action: #selector(restart))
         addItem("退出 PICO Smartype+", to: menu, action: #selector(quit), shortcut: "q")
     }
@@ -555,6 +574,111 @@ private final class MenuController: NSObject, NSApplicationDelegate, NSMenuDeleg
         guard let key = item.representedObject as? String else { return }
         defaults.set(Double(item.tag) / 100, forKey: key)
         configureSettings()
+    }
+
+    @objc private func showAbout() {
+        let alert = NSAlert()
+        alert.messageText = "PICO Smartype+"
+        alert.informativeText = """
+        版本 \(versionDescription)
+
+        PICO Smartype 的 macOS 触控板手势工具。
+        开源协议：MIT License
+        仓库：github.com/XR-Vibe-Lab/PICO-Smartype-Plus
+        """
+        let repositoryButton = alert.addButton(withTitle: "打开仓库")
+        let releasesButton = alert.addButton(withTitle: "查看发布版本")
+        alert.addButton(withTitle: "关闭")
+        NSApp.activate()
+        let response = alert.runModal()
+        if selectedButton(in: alert, for: response) === repositoryButton {
+            NSWorkspace.shared.open(repositoryURL)
+        } else if selectedButton(in: alert, for: response) === releasesButton {
+            NSWorkspace.shared.open(releasesURL)
+        }
+    }
+
+    @objc private func checkForUpdates() {
+        guard !checkingForUpdates else { return }
+        checkingForUpdates = true
+        var request = URLRequest(url: latestReleaseAPIURL)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        request.setValue("PICO-Smartype-Plus/\(shortVersion)", forHTTPHeaderField: "User-Agent")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            let result: Result<GitHubRelease, Error>
+            if let error {
+                result = .failure(error)
+            } else if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
+                result = .failure(
+                    NSError(
+                        domain: "PICOSmartypePlusUpdate",
+                        code: response.statusCode,
+                        userInfo: [NSLocalizedDescriptionKey: "GitHub 返回了 HTTP \(response.statusCode)。"]
+                    )
+                )
+            } else if let data {
+                result = Result { try JSONDecoder().decode(GitHubRelease.self, from: data) }
+            } else {
+                result = .failure(
+                    NSError(
+                        domain: "PICOSmartypePlusUpdate",
+                        code: -1,
+                        userInfo: [NSLocalizedDescriptionKey: "未收到 GitHub 的版本信息。"]
+                    )
+                )
+            }
+
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.checkingForUpdates = false
+                self.presentUpdateResult(result)
+            }
+        }.resume()
+    }
+
+    private func presentUpdateResult(_ result: Result<GitHubRelease, Error>) {
+        let alert = NSAlert()
+        switch result {
+        case .success(let release):
+            let releaseVersion = release.tagName.hasPrefix("v") ? String(release.tagName.dropFirst()) : release.tagName
+            if ReleaseVersion.isNewer(release.tagName, than: shortVersion) {
+                alert.messageText = "发现新版本 \(releaseVersion)"
+                alert.informativeText = """
+                当前版本：\(versionDescription)
+                最新版本：\(releaseVersion)
+
+                将打开 GitHub Releases。请自行下载、核验并安装更新。
+                """
+                let downloadButton = alert.addButton(withTitle: "打开下载页面")
+                alert.addButton(withTitle: "稍后")
+                NSApp.activate()
+                if selectedButton(in: alert, for: alert.runModal()) === downloadButton {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+            } else {
+                alert.messageText = "已是最新版本"
+                alert.informativeText = "当前运行 \(versionDescription)，GitHub 最新稳定版本为 \(releaseVersion)。"
+                let releasesButton = alert.addButton(withTitle: "查看发布版本")
+                alert.addButton(withTitle: "关闭")
+                NSApp.activate()
+                if selectedButton(in: alert, for: alert.runModal()) === releasesButton {
+                    NSWorkspace.shared.open(release.htmlURL)
+                }
+            }
+        case .failure(let error):
+            alert.messageText = "无法检查更新"
+            alert.informativeText = """
+            无法从 GitHub 获取最新 Release：\(error.localizedDescription)
+
+            检查更新只会在你点击此菜单时访问 GitHub，不会上传触控板数据。
+            """
+            let releasesButton = alert.addButton(withTitle: "打开发布页面")
+            alert.addButton(withTitle: "关闭")
+            NSApp.activate()
+            if selectedButton(in: alert, for: alert.runModal()) === releasesButton {
+                NSWorkspace.shared.open(releasesURL)
+            }
+        }
     }
 
     @objc private func quit() {

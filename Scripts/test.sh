@@ -21,6 +21,7 @@ run_check PinchNavigationChecks "$root/Sources/GestureCore.swift" "$root/Sources
 run_check HandbackChecks "$root/Sources/PrecisionMode.swift"
 run_check PrecisionStartupChecks "$root/Sources/PrecisionMode.swift"
 run_check PrecisionModeTransitionChecks "$root/Sources/PrecisionMode.swift"
+run_check UpdateCheckTests "$root/Sources/UpdateCheck.swift"
 
 swiftc -parse-as-library "$root/Tests/PrecisionModeCheck.swift" -o "$work/native"
 "$work/native" --self-test
